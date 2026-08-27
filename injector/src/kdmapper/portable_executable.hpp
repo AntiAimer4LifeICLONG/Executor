@@ -3,32 +3,28 @@
 #include <vector>
 #include <string>
 
-namespace portable_executable
+namespace pe
 {
-	struct RelocInfo
-	{
-		ULONG64 address;
-		USHORT* item;
-		ULONG32 count;
-	};
+    struct RelocEntry {
+        ULONG64 address;
+        USHORT* item;
+        ULONG32 count;
+    };
 
-	struct ImportFunctionInfo
-	{
-		std::string name;
-		ULONG64* address;
-	};
+    struct ImportFn {
+        std::string name;
+        ULONG64* address;
+    };
 
-	struct ImportInfo
-	{
-		std::string module_name;
-		std::vector<ImportFunctionInfo> function_datas;
-	};
+    struct ImportMod {
+        std::string module_name;
+        std::vector<ImportFn> fns;
+    };
 
-	using vec_sections = std::vector<IMAGE_SECTION_HEADER>;
-	using vec_relocs = std::vector<RelocInfo>;
-	using vec_imports = std::vector<ImportInfo>;
+    using vec_relocs  = std::vector<RelocEntry>;
+    using vec_imports = std::vector<ImportMod>;
 
-	PIMAGE_NT_HEADERS64 GetNtHeaders(void* image_base);
-	vec_relocs GetRelocs(void* image_base);
-	vec_imports GetImports(void* image_base);
+    PIMAGE_NT_HEADERS64 NtHdrs(void* base);
+    vec_relocs  GetRelocs(void* base);
+    vec_imports GetImports(void* base);
 }

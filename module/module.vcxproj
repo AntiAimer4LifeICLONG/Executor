@@ -73,7 +73,7 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <OutDir>..\ready</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
-    <TargetName>yubx</TargetName>
+    <TargetName>oxygen</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>

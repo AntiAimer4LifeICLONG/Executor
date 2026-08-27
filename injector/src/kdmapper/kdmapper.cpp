@@ -7,304 +7,239 @@
 #include "nt.hpp"
 #include "portable_executable.hpp"
 
-void RelocateImageByDelta(portable_executable::vec_relocs relocs, const ULONG64 delta) {
-	for (const auto& current_reloc : relocs) {
-		for (auto i = 0u; i < current_reloc.count; ++i) {
-			const uint16_t type = current_reloc.item[i] >> 12;
-			const uint16_t offset = current_reloc.item[i] & 0xFFF;
-
-			if (type == IMAGE_REL_BASED_DIR64)
-				*reinterpret_cast<ULONG64*>(current_reloc.address + offset) += delta;
-		}
-	}
+void ApplyRelocs(pe::vec_relocs relocs, const ULONG64 delta) {
+    for (const auto& r : relocs) {
+        for (auto i = 0u; i < r.count; ++i) {
+            const uint16_t type = r.item[i] >> 12;
+            const uint16_t off  = r.item[i] & 0xFFF;
+            if (type == IMAGE_REL_BASED_DIR64)
+                *reinterpret_cast<ULONG64*>(r.address + off) += delta;
+        }
+    }
 }
 
-// Fix cookie by @Jerem584
-bool FixSecurityCookie(void* local_image, ULONG64 kernel_image_base)
-{
-	auto headers = portable_executable::GetNtHeaders(local_image);
-	if (!headers)
-		return false;
+bool PatchCookie(void* local_img, ULONG64 k_base) {
+    auto hdrs = pe::NtHdrs(local_img);
+    if (!hdrs)
+        return false;
 
-	auto load_config_directory = headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
-	if (!load_config_directory)
-	{
-		kdmLog(L"[+] Load config directory wasn't found, probably StackCookie not defined, fix cookie skipped" << std::endl);
-		return true;
-	}
+    auto lc_rva = hdrs->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
+    if (!lc_rva) {
+        vLog(L"[+] No load config dir, cookie skip" << std::endl);
+        return true;
+    }
 
-	auto load_config_struct = (PIMAGE_LOAD_CONFIG_DIRECTORY)((uintptr_t)local_image + load_config_directory);
-	auto stack_cookie = load_config_struct->SecurityCookie;
-	if (!stack_cookie)
-	{
-		kdmLog(L"[+] StackCookie not defined, fix cookie skipped" << std::endl);
-		return true; // as I said, it is not an error and we should allow that behavior
-	}
+    auto lc = (PIMAGE_LOAD_CONFIG_DIRECTORY)((uintptr_t)local_img + lc_rva);
+    auto cookie = lc->SecurityCookie;
+    if (!cookie) {
+        vLog(L"[+] No security cookie, skip" << std::endl);
+        return true;
+    }
 
-	stack_cookie = stack_cookie - (uintptr_t)kernel_image_base + (uintptr_t)local_image; //since our local image is already relocated the base returned will be kernel address
+    cookie = cookie - (uintptr_t)k_base + (uintptr_t)local_img;
 
-	if (*(uintptr_t*)(stack_cookie) != 0x2B992DDFA232) {
-		kdmLog(L"[-] StackCookie already fixed!? this probably wrong" << std::endl);
-		return false;
-	}
+    if (*(uintptr_t*)(cookie) != 0x2B992DDFA232) {
+        vLog(L"[-] Cookie already patched" << std::endl);
+        return false;
+    }
 
-	kdmLog(L"[+] Fixing stack cookie" << std::endl);
+    vLog(L"[+] Patching security cookie" << std::endl);
 
-	auto new_cookie = 0x2B992DDFA232 ^ GetCurrentProcessId() ^ GetCurrentThreadId(); // here we don't really care about the value of stack cookie, it will still works and produce nice result
-	if (new_cookie == 0x2B992DDFA232)
-		new_cookie = 0x2B992DDFA233;
+    auto nc = 0x2B992DDFA232 ^ GetCurrentProcessId() ^ GetCurrentThreadId();
+    if (nc == 0x2B992DDFA232)
+        nc = 0x2B992DDFA233;
 
-	*(uintptr_t*)(stack_cookie) = new_cookie; // the _security_cookie_complement will be init by the driver itself if they use crt
-	return true;
+    *(uintptr_t*)(cookie) = nc;
+    return true;
 }
 
-bool ResolveImports(portable_executable::vec_imports imports) {
-	for (const auto& current_import : imports) {
-		ULONG64 Module = kdmUtils::GetKernelModuleAddress(current_import.module_name);
-		if (!Module) {
+bool BindImports(pe::vec_imports imports) {
+    for (const auto& mod : imports) {
+        ULONG64 base = vutil::KModAddr(mod.module_name);
+        if (!base) {
 #if !defined(DISABLE_OUTPUT)
-			std::cout << "[-] Dependency " << current_import.module_name << " wasn't found" << std::endl;
+            std::cout << "[-] Missing dep: " << mod.module_name << std::endl;
 #endif
-			return false;
-		}
+            return false;
+        }
 
-		for (auto& current_function_data : current_import.function_datas) {
-			ULONG64 function_address = intel_driver::GetKernelModuleExport(Module, current_function_data.name);
-
-			if (!function_address) {
-				//Lets try with ntoskrnl
-				if (Module != intel_driver::ntoskrnlAddr) {
-					function_address = intel_driver::GetKernelModuleExport(intel_driver::ntoskrnlAddr, current_function_data.name);
-					if (!function_address) {
+        for (auto& fn : mod.fns) {
+            ULONG64 addr = hdrv::KExport(base, fn.name);
+            if (!addr) {
+                if (base != hdrv::ntkAddr) {
+                    addr = hdrv::KExport(hdrv::ntkAddr, fn.name);
+                    if (!addr) {
 #if !defined(DISABLE_OUTPUT)
-						std::cout << "[-] Failed to resolve import " << current_function_data.name << " (" << current_import.module_name << ")" << std::endl;
+                        std::cout << "[-] Unresolved: " << fn.name << " (" << mod.module_name << ")" << std::endl;
 #endif
-						return false;
-					}
-				}
-			}
-
-			*current_function_data.address = function_address;
-		}
-	}
-
-	return true;
+                        return false;
+                    }
+                }
+            }
+            *fn.address = addr;
+        }
+    }
+    return true;
 }
 
-ULONG64 kdmapper::MapDriver(BYTE* data, ULONG64 param1, ULONG64 param2, bool free, bool destroyHeader, AllocationMode mode, bool PassAllocationAddressAsFirstParam, mapCallback callback, NTSTATUS* exitCode) {
+ULONG64 drvm::Deploy(BYTE* data, ULONG64 p1, ULONG64 p2, bool free, bool destroyHdr,
+                     AllocMode mode, bool passAllocPtr, DeployCallback cb, NTSTATUS* code) {
 
-	const PIMAGE_NT_HEADERS64 nt_headers = portable_executable::GetNtHeaders(data);
+    const PIMAGE_NT_HEADERS64 nt = pe::NtHdrs(data);
+    if (!nt) {
+        vLog(L"[-] Invalid PE" << std::endl);
+        return 0;
+    }
 
-	if (!nt_headers) {
-		kdmLog(L"[-] Invalid format of PE image" << std::endl);
-		return 0;
-	}
+    if (nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        vLog(L"[-] Not 64-bit image" << std::endl);
+        return 0;
+    }
 
-	if (nt_headers->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-		kdmLog(L"[-] Image is not 64 bit" << std::endl);
-		return 0;
-	}
+    ULONG32 img_sz = nt->OptionalHeader.SizeOfImage;
 
-	ULONG32 image_size = nt_headers->OptionalHeader.SizeOfImage;
+    void* local_base = VirtualAlloc(nullptr, img_sz, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!local_base)
+        return 0;
 
-	void* local_image_base = VirtualAlloc(nullptr, image_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-	if (!local_image_base)
-		return 0;
+    DWORD hdr_sz = (IMAGE_FIRST_SECTION(nt))->VirtualAddress;
+    img_sz = img_sz - (destroyHdr ? hdr_sz : 0);
 
-	DWORD TotalVirtualHeaderSize = (IMAGE_FIRST_SECTION(nt_headers))->VirtualAddress;
-	image_size = image_size - (destroyHeader ? TotalVirtualHeaderSize : 0);
+    ULONG64 k_base = 0;
+    if (mode == AllocMode::Pages)
+        k_base = hdrv::MmAllocIndepPagesEx(img_sz);
+    else
+        k_base = hdrv::KAlloc(nt::POOL_TYPE::NonPagedPool, img_sz);
 
-	ULONG64 kernel_image_base = 0;
-	if (mode == AllocationMode::AllocateIndependentPages)
-	{
-		kernel_image_base = intel_driver::MmAllocateIndependentPagesEx(image_size);
-	}
-	else { // AllocatePool by default
-		kernel_image_base = intel_driver::AllocatePool(nt::POOL_TYPE::NonPagedPool, image_size);
-	}
+    if (!k_base) {
+        vLog(L"[-] Kernel alloc failed" << std::endl);
+        VirtualFree(local_base, 0, MEM_RELEASE);
+        return 0;
+    }
 
-	if (!kernel_image_base) {
-		kdmLog(L"[-] Failed to allocate remote image in kernel" << std::endl);
+    do {
+        vLog(L"[+] Kernel base: 0x" << reinterpret_cast<void*>(k_base) << std::endl);
 
-		VirtualFree(local_image_base, 0, MEM_RELEASE);
-		return 0;
-	}
+        memcpy(local_base, data, nt->OptionalHeader.SizeOfHeaders);
 
-	do {
-		kdmLog(L"[+] Image base has been allocated at 0x" << reinterpret_cast<void*>(kernel_image_base) << std::endl);
+        const PIMAGE_SECTION_HEADER secs = IMAGE_FIRST_SECTION(nt);
+        for (auto i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if ((secs[i].Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA) > 0)
+                continue;
+            auto dst = reinterpret_cast<void*>(reinterpret_cast<ULONG64>(local_base) + secs[i].VirtualAddress);
+            memcpy(dst, reinterpret_cast<void*>(reinterpret_cast<ULONG64>(data) + secs[i].PointerToRawData), secs[i].SizeOfRawData);
+        }
 
-		// Copy image headers
+        ULONG64 real_base = k_base;
+        if (destroyHdr) {
+            k_base -= hdr_sz;
+            vLog(L"[+] Skipped 0x" << std::hex << hdr_sz << L" header bytes" << std::endl);
+        }
 
-		memcpy(local_image_base, data, nt_headers->OptionalHeader.SizeOfHeaders);
+        ApplyRelocs(pe::GetRelocs(local_base), k_base - nt->OptionalHeader.ImageBase);
 
-		// Copy image sections
+        if (!PatchCookie(local_base, k_base)) {
+            vLog(L"[-] Cookie patch failed" << std::endl);
+            return 0;
+        }
 
-		const PIMAGE_SECTION_HEADER current_image_section = IMAGE_FIRST_SECTION(nt_headers);
+        if (!BindImports(pe::GetImports(local_base))) {
+            vLog(L"[-] Import bind failed" << std::endl);
+            k_base = real_base;
+            break;
+        }
 
-		for (auto i = 0; i < nt_headers->FileHeader.NumberOfSections; ++i) {
-			if ((current_image_section[i].Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA) > 0)
-				continue;
-			auto local_section = reinterpret_cast<void*>(reinterpret_cast<ULONG64>(local_image_base) + current_image_section[i].VirtualAddress);
-			memcpy(local_section, reinterpret_cast<void*>(reinterpret_cast<ULONG64>(data) + current_image_section[i].PointerToRawData), current_image_section[i].SizeOfRawData);
-		}
+        if (!hdrv::KWrite(real_base, (PVOID)((uintptr_t)local_base + (destroyHdr ? hdr_sz : 0)), img_sz)) {
+            vLog(L"[-] Kernel write failed" << std::endl);
+            k_base = real_base;
+            break;
+        }
 
-		ULONG64 realBase = kernel_image_base;
-		if (destroyHeader) {
-			kernel_image_base -= TotalVirtualHeaderSize;
-			kdmLog(L"[+] Skipped 0x" << std::hex << TotalVirtualHeaderSize << L" bytes of PE Header" << std::endl);
-		}
+        if (mode == AllocMode::Pages) {
+            auto ProtStr = [](ULONG p) -> const char* {
+                switch (p) {
+                case PAGE_NOACCESS:          return "NOACCESS";
+                case PAGE_READONLY:          return "READONLY";
+                case PAGE_READWRITE:         return "READWRITE";
+                case PAGE_EXECUTE:           return "EXECUTE";
+                case PAGE_EXECUTE_READ:      return "EXECUTE_READ";
+                case PAGE_EXECUTE_READWRITE: return "EXECUTE_READWRITE";
+                default:                     return "UNKNOWN";
+                }
+            };
 
-		// Resolve relocs and imports
+            for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+                auto sec = &IMAGE_FIRST_SECTION(nt)[i];
+                uintptr_t sa = k_base + sec->VirtualAddress;
+                uint32_t  ss = sec->Misc.VirtualSize;
 
-		RelocateImageByDelta(portable_executable::GetRelocs(local_image_base), kernel_image_base - nt_headers->OptionalHeader.ImageBase);
+                if (ss <= 0) {
+                    vLog(L"[*] Empty section skip: " << (char*)sec->Name << std::endl);
+                    continue;
+                }
 
-		if (!FixSecurityCookie(local_image_base, kernel_image_base ))
-		{
-			kdmLog(L"[-] Failed to fix cookie" << std::endl);
-			return 0;
-		}
+                ULONG prot = PAGE_READONLY;
+                if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)
+                    prot = (sec->Characteristics & IMAGE_SCN_MEM_WRITE) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
+                else if (sec->Characteristics & IMAGE_SCN_MEM_WRITE)
+                    prot = PAGE_READWRITE;
+                else if (sec->Characteristics & IMAGE_SCN_MEM_READ)
+                    prot = PAGE_READONLY;
 
-		if (!ResolveImports(portable_executable::GetImports(local_image_base))) {
-			kdmLog(L"[-] Failed to resolve imports" << std::endl);
-			kernel_image_base = realBase;
-			break;
-		}
+                vLog(L"[+] Section " << (char*)sec->Name
+                    << L" base=0x" << std::hex << sa
+                    << L" size=0x" << ss
+                    << L" prot=" << ProtStr(prot) << std::dec << std::endl);
 
-		// Write fixed image to kernel
+                if (!hdrv::MmSetProt(sa, ss, prot))
+                    vLog(L"[-] MmSetProt failed for " << (char*)sec->Name << std::endl);
+            }
+        }
 
-		if (!intel_driver::WriteMemory(realBase, (PVOID)((uintptr_t)local_image_base + (destroyHeader ? TotalVirtualHeaderSize : 0)), image_size)) {
-			kdmLog(L"[-] Failed to write local image to remote image" << std::endl);
-			kernel_image_base = realBase;
-			break;
-		}
+        const ULONG64 entry = k_base + nt->OptionalHeader.AddressOfEntryPoint;
+        vLog(L"[<] DriverEntry 0x" << reinterpret_cast<void*>(entry) << std::endl);
 
-		if (mode == AllocationMode::AllocateIndependentPages)
-		{
-			auto ProtectionToString = [](ULONG prot) -> const char* {
-				switch (prot)
-				{
-				case PAGE_NOACCESS: return "NOACCESS";
-				case PAGE_READONLY: return "READONLY";
-				case PAGE_READWRITE: return "READWRITE";
-				case PAGE_EXECUTE: return "EXECUTE";
-				case PAGE_EXECUTE_READ: return "EXECUTE_READ";
-				case PAGE_EXECUTE_READWRITE: return "EXECUTE_READWRITE";
-				default: return "UNKNOWN";
-				}
-				};
+        if (cb) {
+            if (!cb(&p1, &p2, real_base, img_sz)) {
+                vLog(L"[-] Callback returned false" << std::endl);
+                k_base = real_base;
+                break;
+            }
+        }
 
-			for (int i = 0; i < nt_headers->FileHeader.NumberOfSections; i++) {
-				auto sec = &IMAGE_FIRST_SECTION(nt_headers)[i];
-				uintptr_t secAddr = kernel_image_base + sec->VirtualAddress;
-				uint32_t secSize = sec->Misc.VirtualSize;
+        NTSTATUS st = 0;
+        if (!hdrv::KCall(&st, entry, (passAllocPtr ? real_base : p1), p2)) {
+            vLog(L"[-] DriverEntry call failed" << std::endl);
+            k_base = real_base;
+            break;
+        }
 
-				if (secSize <= 0) {
-					kdmLog(L"[*] Skipping empty section: " << (char*)sec->Name << std::endl);
-					continue;
-				}
+        if (code)
+            *code = st;
 
-				ULONG prot = PAGE_READONLY;
+        vLog(L"[+] DriverEntry returned 0x" << std::hex << st << std::endl);
 
-				if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) {
-					prot = (sec->Characteristics & IMAGE_SCN_MEM_WRITE) ?
-						PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
-				}
-				else if (sec->Characteristics & IMAGE_SCN_MEM_WRITE) {
-					prot = PAGE_READWRITE;
-				}
-				else if (sec->Characteristics & IMAGE_SCN_MEM_READ) {
-					prot = PAGE_READONLY;
-				}
+        if (free) {
+            vLog(L"[+] Freeing" << std::endl);
+            bool fs = (mode == AllocMode::Pages)
+                ? hdrv::MmFreeIndepPages(real_base, img_sz)
+                : hdrv::KFree(real_base);
 
-				kdmLog(L"[+] Setting protection for section: "
-					<< (char*)sec->Name
-					<< L" Base: 0x" << std::hex << secAddr
-					<< L" Size: 0x" << secSize
-					<< L" Prot: " << ProtectionToString(prot)
-					<< std::dec << std::endl);
+            vLog(fs ? L"[+] Freed\n" : L"[-] Free failed\n");
+        }
 
-				if (!intel_driver::MmSetPageProtection(secAddr, secSize, prot)) {
-					kdmLog(L"[-] Failed to set protection for section: " << (char*)sec->Name << std::endl);
-				}
-			}
-		}
+        VirtualFree(local_base, 0, MEM_RELEASE);
+        return real_base;
 
-		// Call driver entry point
+    } while (false);
 
-		const ULONG64 address_of_entry_point = kernel_image_base + nt_headers->OptionalHeader.AddressOfEntryPoint;
+    VirtualFree(local_base, 0, MEM_RELEASE);
 
-		kdmLog(L"[<] Calling DriverEntry 0x" << reinterpret_cast<void*>(address_of_entry_point) << std::endl);
+    vLog(L"[+] Freeing on error" << std::endl);
+    bool fs = (mode == AllocMode::Pages)
+        ? hdrv::MmFreeIndepPages(k_base, img_sz)
+        : hdrv::KFree(k_base);
 
-		if (callback) {
-			if (!callback(&param1, &param2, realBase, image_size)) {
-				kdmLog(L"[-] Callback returns false, failed!" << std::endl);
-				kernel_image_base = realBase;
-				break;
-			}
-		}
-
-		NTSTATUS status = 0;
-		if (!intel_driver::CallKernelFunction(&status, address_of_entry_point, (PassAllocationAddressAsFirstParam ? realBase : param1), param2)) {
-			kdmLog(L"[-] Failed to call driver entry" << std::endl);
-			kernel_image_base = realBase;
-			break;
-		}
-
-		if (exitCode)
-			*exitCode = status;
-
-		kdmLog(L"[+] DriverEntry returned 0x" << std::hex << status << std::endl);
-
-		// Free memory
-		if (free) {
-			kdmLog(L"[+] Freeing memory" << std::endl);
-			bool free_status = false;
-
-			if (mode == AllocationMode::AllocateIndependentPages)
-			{
-				free_status = intel_driver::MmFreeIndependentPages(realBase, image_size);
-			}
-			else {
-				free_status = intel_driver::FreePool(realBase);
-			}
-
-			if (free_status) {
-				kdmLog(L"[+] Memory has been released" << std::endl);
-			}
-			else {
-				kdmLog(L"[-] WARNING: Failed to free memory!" << std::endl);
-			}
-		}
-
-
-
-		VirtualFree(local_image_base, 0, MEM_RELEASE);
-		return realBase;
-
-	} while (false);
-
-
-	VirtualFree(local_image_base, 0, MEM_RELEASE);
-
-	kdmLog(L"[+] Freeing memory" << std::endl);
-	bool free_status = false;
-
-	if (mode == AllocationMode::AllocateIndependentPages)
-	{
-		free_status = intel_driver::MmFreeIndependentPages(kernel_image_base, image_size);
-	}
-	else {
-		free_status = intel_driver::FreePool(kernel_image_base);
-	}
-
-	if (free_status) {
-		kdmLog(L"[+] Memory has been released" << std::endl);
-	}
-	else {
-		kdmLog(L"[-] WARNING: Failed to free memory!" << std::endl);
-	}
-
-	return 0;
+    vLog(fs ? L"[+] Freed\n" : L"[-] Free failed\n");
+    return 0;
 }
-
-

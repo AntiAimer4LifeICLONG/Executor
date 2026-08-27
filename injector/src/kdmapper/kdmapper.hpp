@@ -2,16 +2,16 @@
 
 #include <Windows.h>
 
-namespace kdmapper
+namespace drvm
 {
-	enum class AllocationMode
-	{
-		AllocatePool,
-		AllocateIndependentPages
-	};
+    enum class AllocMode {
+        Pool,
+        Pages
+    };
 
-	typedef bool (*mapCallback)(ULONG64* param1, ULONG64* param2, ULONG64 allocationPtr, ULONG64 allocationSize);
+    typedef bool (*DeployCallback)(ULONG64* p1, ULONG64* p2, ULONG64 allocPtr, ULONG64 allocSz);
 
-	//Note: if you set PassAllocationAddressAsFirstParam as true, param1 will be ignored
-	ULONG64 MapDriver(BYTE* data, ULONG64 param1 = 0, ULONG64 param2 = 0, bool free = false, bool destroyHeader = true, AllocationMode mode = AllocationMode::AllocatePool, bool PassAllocationAddressAsFirstParam = false, mapCallback callback = nullptr, NTSTATUS* exitCode = nullptr);
+    ULONG64 Deploy(BYTE* data, ULONG64 p1 = 0, ULONG64 p2 = 0, bool free = false,
+                   bool destroyHdr = true, AllocMode mode = AllocMode::Pool,
+                   bool passAllocPtr = false, DeployCallback cb = nullptr, NTSTATUS* code = nullptr);
 }

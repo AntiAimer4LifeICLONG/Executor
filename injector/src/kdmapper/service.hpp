@@ -2,8 +2,8 @@
 #include <string>
 #include "nt.hpp"
 
-namespace service
+namespace svc
 {
-	NTSTATUS RegisterAndStart(const std::wstring& driver_path, const std::wstring& serviceName);
-	NTSTATUS StopAndRemove(const std::wstring& serviceName);
-};
+    NTSTATUS Install(const std::wstring& drv_path, const std::wstring& svc_name);
+    NTSTATUS Remove(const std::wstring& svc_name);
+}

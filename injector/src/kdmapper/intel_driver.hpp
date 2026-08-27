@@ -3,129 +3,114 @@
 #include <string>
 #include <iostream>
 
-
 #include "utils.hpp"
 #include "nt.hpp"
 
-namespace intel_driver
+namespace hdrv
 {
-	constexpr ULONG32 ioctl1 = 0x80862007;
-	extern HANDLE hDevice;
-	extern ULONG64 ntoskrnlAddr;
+    constexpr ULONG32 ioctl1 = 0x80862007;
+    extern HANDLE hDev;
+    extern ULONG64 ntkAddr;
 
-	bool ClearPiDDBCacheTable();
-	bool ExAcquireResourceExclusiveLite(PVOID Resource, BOOLEAN wait);
-	bool ExReleaseResourceLite(PVOID Resource);
-	BOOLEAN RtlDeleteElementGenericTableAvl(PVOID Table, PVOID Buffer);
-	PVOID RtlLookupElementGenericTableAvl(nt::PRTL_AVL_TABLE Table, PVOID Buffer);
-	nt::PiDDBCacheEntry* LookupEntry(nt::PRTL_AVL_TABLE PiDDBCacheTable, ULONG timestamp, const wchar_t * name);
-	PVOID ResolveRelativeAddress(_In_ PVOID Instruction, _In_ ULONG OffsetOffset, _In_ ULONG InstructionSize);
-	NTSTATUS AcquireDebugPrivilege();
+    bool WipePiDDB();
+    bool ExAcquireResourceExclusiveLite(PVOID Resource, BOOLEAN wait);
+    bool ExReleaseResourceLite(PVOID Resource);
+    BOOLEAN RtlDeleteElementGenericTableAvl(PVOID Table, PVOID Buffer);
+    PVOID RtlLookupElementGenericTableAvl(nt::PRTL_AVL_TABLE Table, PVOID Buffer);
+    nt::PiDDBCacheEntry* LookupPiDDB(nt::PRTL_AVL_TABLE tbl, ULONG ts, const wchar_t* name);
+    PVOID ResolveRelAddr(_In_ PVOID Instr, _In_ ULONG OffOff, _In_ ULONG InstrSz);
+    NTSTATUS AcquireDbgPriv();
 
-	uintptr_t FindPatternAtKernel(uintptr_t dwAddress, uintptr_t dwLen, BYTE* bMask, const char* szMask);
-	uintptr_t FindSectionAtKernel(const char* sectionName, uintptr_t modulePtr, PULONG size);
-	uintptr_t FindPatternInSectionAtKernel(const char* sectionName, uintptr_t modulePtr, BYTE* bMask, const char* szMask);
+    uintptr_t KScanPat(uintptr_t base, uintptr_t len, BYTE* mask, const char* pat);
+    uintptr_t KScanSec(const char* name, uintptr_t mod, PULONG size);
+    uintptr_t KScanSecPat(const char* name, uintptr_t mod, BYTE* mask, const char* pat);
 
-	bool ClearKernelHashBucketList();
-	bool ClearWdFilterDriverList();
+    bool WipeHashList();
+    bool WipeWdList();
 
-	bool IsRunning();
-	NTSTATUS Load();
-	NTSTATUS Unload();
+    bool Active();
+    NTSTATUS Init();
+    NTSTATUS Stop();
 
-	bool MemCopy(uint64_t destination, uint64_t source, uint64_t size);
-	bool SetMemory(uint64_t address, uint32_t value, uint64_t size);
-	bool GetPhysicalAddress(uint64_t address, uint64_t* out_physical_address);
-	uint64_t MapIoSpace(uint64_t physical_address, uint32_t size);
-	bool UnmapIoSpace(uint64_t address, uint32_t size);
-	bool ReadMemory(uint64_t address, void* buffer, uint64_t size);
-	bool WriteMemory(uint64_t address, void* buffer, uint64_t size);
-	bool WriteToReadOnlyMemory(uint64_t address, void* buffer, uint32_t size);
-	/*added by herooyyy*/
-	uint64_t MmAllocateIndependentPagesEx(uint32_t size);
-	bool MmFreeIndependentPages(uint64_t address, uint32_t size);
-	BOOLEAN MmSetPageProtection(uint64_t address, uint32_t size, ULONG new_protect);
-	
-	uint64_t AllocatePool(nt::POOL_TYPE pool_type, uint64_t size);
+    bool KCopy(uint64_t dst, uint64_t src, uint64_t sz);
+    bool KSet(uint64_t addr, uint32_t val, uint64_t sz);
+    bool GetPhys(uint64_t addr, uint64_t* phys);
+    uint64_t MapIo(uint64_t phys, uint32_t sz);
+    bool UnmapIo(uint64_t addr, uint32_t sz);
+    bool KRead(uint64_t addr, void* buf, uint64_t sz);
+    bool KWrite(uint64_t addr, void* buf, uint64_t sz);
+    bool KWriteRO(uint64_t addr, void* buf, uint32_t sz);
 
-	bool FreePool(uint64_t address);
-	uint64_t GetKernelModuleExport(uint64_t kernel_module_base, const std::string& function_name);
-	bool ClearMmUnloadedDrivers();
-	std::wstring GetDriverNameW();
-	std::wstring GetDriverPath();
+    uint64_t MmAllocIndepPagesEx(uint32_t sz);
+    bool MmFreeIndepPages(uint64_t addr, uint32_t sz);
+    BOOLEAN MmSetProt(uint64_t addr, uint32_t sz, ULONG prot);
 
-	template<typename T, typename ...A>
-	bool CallKernelFunction(T* out_result, uint64_t kernel_function_address, const A ...arguments) {
-		constexpr auto call_void = std::is_same_v<T, void>;
+    uint64_t KAlloc(nt::POOL_TYPE pool, uint64_t sz);
+    bool KFree(uint64_t addr);
+    uint64_t KExport(uint64_t mod_base, const std::string& fn_name);
+    bool WipeUnloadList();
+    std::wstring DrvNameW();
+    std::wstring DrvPath();
 
-		//if count of arguments is >4 fail
-		static_assert(sizeof...(A) <= 4, "CallKernelFunction: Too many arguments, CallKernelFunction only can be called with 4 or less arguments");
+    template<typename T, typename ...A>
+    bool KCall(T* result, uint64_t fn_addr, const A ...args) {
+        constexpr auto is_void = std::is_same_v<T, void>;
 
-		if constexpr (!call_void) {
-			if (!out_result)
-				return false;
-		}
-		else {
-			UNREFERENCED_PARAMETER(out_result);
-		}
+        static_assert(sizeof...(A) <= 4, "KCall: max 4 arguments");
 
-		if (!kernel_function_address)
-			return false;
+        if constexpr (!is_void) {
+            if (!result)
+                return false;
+        } else {
+            UNREFERENCED_PARAMETER(result);
+        }
 
-		// Setup function call
-		HMODULE ntdll = GetModuleHandleA("ntdll.dll");
-		if (ntdll == 0) {
-			kdmLog(L"[-] Failed to load ntdll.dll" << std::endl); //never should happens
-			return false;
-		}
+        if (!fn_addr)
+            return false;
 
-		const auto NtAddAtom = reinterpret_cast<void*>(GetProcAddress(ntdll, "NtAddAtom"));
-		if (!NtAddAtom)
-		{
-			kdmLog(L"[-] Failed to get export ntdll.NtAddAtom" << std::endl);
-			return false;
-		}
+        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+        if (ntdll == 0) {
+            vLog(L"[-] ntdll.dll not found" << std::endl);
+            return false;
+        }
 
-		uint8_t kernel_injected_jmp[] = { 0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xe0 };
-		uint8_t original_kernel_function[sizeof(kernel_injected_jmp)];
-		*(uint64_t*)&kernel_injected_jmp[2] = kernel_function_address;
+        const auto NtAddAtom = reinterpret_cast<void*>(GetProcAddress(ntdll, "NtAddAtom"));
+        if (!NtAddAtom) {
+            vLog(L"[-] NtAddAtom export not found" << std::endl);
+            return false;
+        }
 
-		static uint64_t kernel_NtAddAtom = GetKernelModuleExport(intel_driver::ntoskrnlAddr, "NtAddAtom");
-		if (!kernel_NtAddAtom) {
-			kdmLog(L"[-] Failed to get export ntoskrnl.NtAddAtom" << std::endl);
-			return false;
-		}
+        uint8_t jmp_patch[] = { 0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xe0 };
+        uint8_t orig[sizeof(jmp_patch)];
+        *(uint64_t*)&jmp_patch[2] = fn_addr;
 
-		if (!ReadMemory(kernel_NtAddAtom, &original_kernel_function, sizeof(kernel_injected_jmp)))
-			return false;
+        static uint64_t k_NtAddAtom = KExport(hdrv::ntkAddr, "NtAddAtom");
+        if (!k_NtAddAtom) {
+            vLog(L"[-] ntoskrnl.NtAddAtom not found" << std::endl);
+            return false;
+        }
 
-		if (original_kernel_function[0] == kernel_injected_jmp[0] &&
-			original_kernel_function[1] == kernel_injected_jmp[1] &&
-			original_kernel_function[sizeof(kernel_injected_jmp) - 2] == kernel_injected_jmp[sizeof(kernel_injected_jmp) - 2] &&
-			original_kernel_function[sizeof(kernel_injected_jmp) - 1] == kernel_injected_jmp[sizeof(kernel_injected_jmp) - 1]) {
-			kdmLog(L"[-] FAILED!: The code was already hooked!! another instance of kdmapper running?!" << std::endl);
-			return false;
-		}
+        if (!KRead(k_NtAddAtom, &orig, sizeof(jmp_patch)))
+            return false;
 
-		// Overwrite the pointer with kernel_function_address
-		if (!WriteToReadOnlyMemory(kernel_NtAddAtom, &kernel_injected_jmp, sizeof(kernel_injected_jmp)))
-			return false;
+        if (orig[0] == jmp_patch[0] && orig[1] == jmp_patch[1] &&
+            orig[sizeof(jmp_patch) - 2] == jmp_patch[sizeof(jmp_patch) - 2] &&
+            orig[sizeof(jmp_patch) - 1] == jmp_patch[sizeof(jmp_patch) - 1]) {
+            vLog(L"[-] NtAddAtom already patched — another instance running?" << std::endl);
+            return false;
+        }
 
-		// Call function
-		if constexpr (!call_void) {
-			using FunctionFn = T(__stdcall*)(A...);
-			const auto Function = reinterpret_cast<FunctionFn>(NtAddAtom);
+        if (!KWriteRO(k_NtAddAtom, &jmp_patch, sizeof(jmp_patch)))
+            return false;
 
-			*out_result = Function(arguments...);
-		}
-		else {
-			using FunctionFn = void(__stdcall*)(A...);
-			const auto Function = reinterpret_cast<FunctionFn>(NtAddAtom);
+        if constexpr (!is_void) {
+            using Fn = T(__stdcall*)(A...);
+            *result = reinterpret_cast<Fn>(NtAddAtom)(args...);
+        } else {
+            using Fn = void(__stdcall*)(A...);
+            reinterpret_cast<Fn>(NtAddAtom)(args...);
+        }
 
-			Function(arguments...);
-		}
-
-		// Restore the pointer/jmp
-		return WriteToReadOnlyMemory(kernel_NtAddAtom, original_kernel_function, sizeof(kernel_injected_jmp));
-	}
+        return KWriteRO(k_NtAddAtom, orig, sizeof(jmp_patch));
+    }
 }

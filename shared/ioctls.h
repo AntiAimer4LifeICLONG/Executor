@@ -1,72 +1,42 @@
 #pragma once
-
-#ifndef _KERNEL_MODE
-#include <windows.h>
-#include <winioctl.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #endif
+#include <Windows.h>
 
-#define RBX_DEVICE_TYPE 0x8000
+#define _OXDEV 0x8000
+#define _OXOP(x) CTL_CODE(_OXDEV,(x),METHOD_BUFFERED,FILE_ANY_ACCESS)
 
-#define IOCTL_ALLOCATE_MEMORY CTL_CODE(RBX_DEVICE_TYPE, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_WRITE_MEMORY    CTL_CODE(RBX_DEVICE_TYPE, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_PROTECT_MEMORY  CTL_CODE(RBX_DEVICE_TYPE, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_FREE_MEMORY     CTL_CODE(RBX_DEVICE_TYPE, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_READ_MEMORY     CTL_CODE(RBX_DEVICE_TYPE, 0x806, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_CFG_SET_TARGET  CTL_CODE(RBX_DEVICE_TYPE, 0x807, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_UNLOAD_SELF     CTL_CODE(RBX_DEVICE_TYPE, 0x808, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_GET_PEB         CTL_CODE(RBX_DEVICE_TYPE, 0x809, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_INVOKE_REMOTE   CTL_CODE(RBX_DEVICE_TYPE, 0x80A, METHOD_BUFFERED, FILE_ANY_ACCESS)
+enum : unsigned long {
+    IOCTL_ALLOCATE_MEMORY = _OXOP(0x800),
+    IOCTL_WRITE_MEMORY    = _OXOP(0x801),
+    IOCTL_READ_MEMORY     = _OXOP(0x802),
+    IOCTL_PROTECT_MEMORY  = _OXOP(0x803),
+    IOCTL_FREE_MEMORY     = _OXOP(0x804),
+    IOCTL_CFG_SET_TARGET  = _OXOP(0x805),
+    IOCTL_GET_PEB         = _OXOP(0x806),
+    IOCTL_INVOKE_REMOTE   = _OXOP(0x807),
+    IOCTL_UNLOAD_SELF     = _OXOP(0x808),
+};
 
-typedef struct _ALLOCATE_MEMORY_REQ {
-    HANDLE TargetPid;
-    SIZE_T Size;
-    ULONG  Protect;
-    PVOID  RemoteBase;
-} ALLOCATE_MEMORY_REQ, *PALLOCATE_MEMORY_REQ;
+#define VX_DEVICE_TYPE _OXDEV
 
-typedef struct _WRITE_MEMORY_REQ {
-    HANDLE TargetPid;
-    PVOID  RemoteBase;
-    PVOID  Buffer;
-    SIZE_T Size;
-} WRITE_MEMORY_REQ, *PWRITE_MEMORY_REQ;
+#pragma pack(push,8)
+struct ALLOC_REQ { HANDLE TargetPid; SIZE_T Size; ULONG Protect; PVOID RemoteBase; };
+struct WRITE_REQ { HANDLE TargetPid; PVOID RemoteBase; PVOID Buffer; SIZE_T Size; };
+struct READ_REQ  { HANDLE TargetPid; PVOID RemoteBase; PVOID Buffer; SIZE_T Size; };
+struct PROT_REQ  { HANDLE TargetPid; PVOID RemoteBase; SIZE_T Size; ULONG NewProtect; ULONG OldProtect; };
+struct FREE_REQ  { HANDLE TargetPid; PVOID RemoteBase; SIZE_T Size; };
+struct CFG_REQ   { HANDLE TargetPid; PVOID RemoteBase; SIZE_T RangeSize; ULONG_PTR Offset; };
+struct PEB_REQ   { HANDLE TargetPid; PVOID PebAddress; };
+struct APC_REQ   { HANDLE TargetPid; HANDLE TargetTid; PVOID StartRoutine; PVOID Argument; };
+#pragma pack(pop)
 
-typedef struct _READ_MEMORY_REQ {
-    HANDLE TargetPid;
-    PVOID  RemoteBase;
-    PVOID  Buffer;
-    SIZE_T Size;
-} READ_MEMORY_REQ, *PREAD_MEMORY_REQ;
-
-typedef struct _PROTECT_MEMORY_REQ {
-    HANDLE TargetPid;
-    PVOID  RemoteBase;
-    SIZE_T Size;
-    ULONG  NewProtect;
-    ULONG  OldProtect;
-} PROTECT_MEMORY_REQ, *PPROTECT_MEMORY_REQ;
-
-typedef struct _FREE_MEMORY_REQ {
-    HANDLE TargetPid;
-    PVOID  RemoteBase;
-    SIZE_T Size;
-} FREE_MEMORY_REQ, *PFREE_MEMORY_REQ;
-
-typedef struct _SET_CFG_TARGET_REQ {
-    HANDLE    TargetPid;
-    PVOID     RemoteBase;
-    SIZE_T    RangeSize;
-    ULONG_PTR Offset;
-} SET_CFG_TARGET_REQ, *PSET_CFG_TARGET_REQ;
-
-typedef struct _GET_PEB_REQ {
-    HANDLE TargetPid;
-    PVOID  PebAddress;
-} GET_PEB_REQ, *PGET_PEB_REQ;
-
-typedef struct _INVOKE_REMOTE_REQ {
-    HANDLE TargetPid;
-    HANDLE TargetTid;
-    PVOID  StartRoutine;
-    PVOID  Argument;
-} INVOKE_REMOTE_REQ, *PINVOKE_REMOTE_REQ;
+typedef ALLOC_REQ *PALLOC_REQ;
+typedef WRITE_REQ *PWRITE_REQ;
+typedef READ_REQ  *PREAD_REQ;
+typedef PROT_REQ  *PPROT_REQ;
+typedef FREE_REQ  *PFREE_REQ;
+typedef CFG_REQ   *PCFG_REQ;
+typedef PEB_REQ   *PPEB_REQ;
+typedef APC_REQ   *PAPC_REQ;
