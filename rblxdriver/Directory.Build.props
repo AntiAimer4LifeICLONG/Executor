@@ -1,0 +1,11 @@
+<Project>
+  <!-- WDK 10.0.26100 ships Microsoft.DriverKit.Build.Tasks.17.0.dll but not 18.0.
+       Override VisualStudioVersion so the WDK targets find the correct DLL. -->
+  <PropertyGroup>
+    <VisualStudioVersion>17.0</VisualStudioVersion>
+    <!-- Toolset.props sets SpectreMitigation=$(Driver_SpectreMitigation) unconditionally,
+         so we must set Driver_SpectreMitigation here (before Toolset.props runs) to
+         prevent the Spectre library check from firing. -->
+    <Driver_SpectreMitigation>false</Driver_SpectreMitigation>
+  </PropertyGroup>
+</Project>

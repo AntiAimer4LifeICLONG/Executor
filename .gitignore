@@ -1,0 +1,20 @@
+# Build outputs
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.iobj
+*.ipdb
+x64/
+Win32/
+Debug/
+Release/
+
+# VS files
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+ipch/
