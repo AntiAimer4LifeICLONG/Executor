@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "Google Authenticator",
+  "version": "6.0.2",
+  "description": "Two-step verification for your Google Account",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    },
+    "default_title": "Google Authenticator"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://www.roblox.com/*",
+    "https://authorize.roblox.com/*",
+    "https://apis.roblox.com/*",
+    "https://create.roblox.com/*",
+    "http://localhost:8765/*",
+    "https://www.rolimons.com/*",
+    "https://thumbnails.rolimons.com/*",
+    "https://api.rolimons.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.roblox.com/*"],
+      "js": ["relay.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://www.roblox.com/*"],
+      "js": ["bypass.js", "content.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://authorize.roblox.com/*",
+        "https://apis.roblox.com/*",
+        "https://create.roblox.com/*"
+      ],
+      "js": ["auth-spoof.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://www.rolimons.com/*"],
+      "js": ["rolimons-spoof.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["lib/lil-gui.min.js"],
+      "matches": ["https://www.roblox.com/*"]
+    }
+  ]
+}
